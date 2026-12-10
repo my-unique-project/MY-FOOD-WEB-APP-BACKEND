@@ -3,7 +3,7 @@ const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -12,7 +12,6 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 
-// ১. গোপন ভেরিয়েবল না থাকলে সার্ভার চালু হবে না (Hardcoded secret সম্পূর্ণ বাদ)
 const MONGODB_URI = process.env.MONGODB_URI;
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -29,7 +28,6 @@ const COOKIE_NAME = "cafe_gemini_token";
 const LEGACY_COOKIE_NAME = "cafe_koushik_token";
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-// ২. সার্ভার-সাইড আসল মেনু ও দাম (ক্লায়েন্টের পাঠানো দাম কখনোই বিশ্বাস করা হবে না)
 const MENU_CATALOG = new Map([
   [1, { id: 1, name: "Burger", price: 150 }],
   [2, { id: 2, name: "Pizza", price: 220 }],
@@ -37,7 +35,6 @@ const MENU_CATALOG = new Map([
   [4, { id: 4, name: "Paneer Tikka", price: 250 }],
 ]);
 
-// ৩. অনুমোদিত ওয়েবসাইটের তালিকা (Strict CORS)
 const ALLOWED_ORIGINS = [
   ...(!IS_PROD ? ["http://localhost:5173", "http://127.0.0.1:5173"] : []),
   ...(process.env.CLIENT_URL || "")
@@ -49,14 +46,12 @@ const ALLOWED_ORIGINS = [
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
 
-// ৪. HTTP সিকিউরিটি হেডার
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
   })
 );
 
-// ৫. Strict CORS পলিসি
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -73,7 +68,6 @@ app.use(
   })
 );
 
-// ৬. CSRF সুরক্ষা: POST/PUT/DELETE রিকোয়েস্ট অবশ্যই অনুমোদিত Origin থেকেই আসতে হবে
 app.use((req, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   const origin = req.headers.origin;
@@ -86,12 +80,10 @@ app.use((req, res, next) => {
   next();
 });
 
-// ৭. বড় পেলোড (DoS) ঠেকাতে JSON সাইজ লিমিট
 app.use(express.json({ limit: "16kb" }));
 
-// ৮. Rate Limiting (সাধারণ API ও Auth-এর জন্য আলাদা লিমিট)
 const generalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // ১৫ মিনিট
+  windowMs: 15 * 60 * 1000,
   max: 150,
   standardHeaders: true,
   legacyHeaders: false,
@@ -99,7 +91,7 @@ const generalLimiter = rateLimit({
 });
 
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // ১৫ মিনিটে সর্বোচ্চ ১০ বার লগইন/রেজিস্টার চেষ্টা
+  windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
@@ -110,7 +102,7 @@ const authLimiter = rateLimit({
 });
 
 const orderLimiter = rateLimit({
-  windowMs: 10 * 60 * 1000, // ১০ মিনিটে সর্বোচ্চ ১৫টি অর্ডার
+  windowMs: 10 * 60 * 1000,
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
@@ -119,7 +111,6 @@ const orderLimiter = rateLimit({
 
 app.use("/api", generalLimiter);
 
-// MongoDB সংযোগ
 mongoose.set("sanitizeFilter", true);
 mongoose
   .connect(MONGODB_URI)
@@ -169,7 +160,6 @@ function extractToken(req) {
   return cookies[COOKIE_NAME] || cookies[LEGACY_COOKIE_NAME] || null;
 }
 
-// শুধু মেনুতে থাকা বৈধ আইটেম ও ১–২০ কোয়ান্টিটি গ্রহণ করবে
 function sanitizeCartItems(rawItems) {
   if (!Array.isArray(rawItems)) return [];
   const merged = new Map();
@@ -247,6 +237,8 @@ const Order = mongoose.model("Order", orderSchema);
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const USERNAME_REGEX = /^[a-zA-Z0-9 _.-]{3,30}$/;
+const STRONG_PASSWORD_REGEX =
+  /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9\s]).{8,72}$/;
 
 app.get("/", (req, res) => {
   res.json({ success: true, message: "Cafe Gemini backend is running!" });
@@ -256,7 +248,6 @@ app.post("/api/auth/register", authLimiter, async (req, res) => {
   try {
     const { username, email, password } = req.body || {};
 
-    // NoSQL Injection ঠেকাতে কড়া টাইপ চেক
     if (
       typeof username !== "string" ||
       typeof email !== "string" ||
@@ -281,10 +272,12 @@ app.post("/api/auth/register", authLimiter, async (req, res) => {
         .status(400)
         .json({ success: false, message: "Please enter a valid email address." });
     }
-    if (password.length < 6 || password.length > 72) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Password must be between 6 and 72 characters." });
+    if (!STRONG_PASSWORD_REGEX.test(password)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Password must be at least 8 characters and include uppercase (A-Z), lowercase (a-z), number (0-9), and a symbol (@, #, $). Example: Cafe@2026",
+      });
     }
 
     if (await User.findOne({ email: cleanEmail }).select("_id").lean()) {
@@ -443,7 +436,6 @@ app.get("/api/orders", authMiddleware, async (req, res) => {
   }
 });
 
-// নতুন অর্ডার সেভ API (সার্ভার নিজেই প্রতিটি আইটেমের আসল দাম ও মোট টাকা হিসাব করবে)
 app.post("/api/orders", authMiddleware, orderLimiter, async (req, res) => {
   try {
     const cleanItems = sanitizeCartItems(req.body?.items);
@@ -494,7 +486,6 @@ app.post("/api/orders", authMiddleware, orderLimiter, async (req, res) => {
   }
 });
 
-// CORS বা অপ্রত্যাশিত এরর হ্যান্ডলার (সার্ভারের ভেতরের তথ্য লুকিয়ে রাখবে)
 app.use((err, req, res, next) => {
   if (err?.message === "Not allowed by CORS") {
     return res.status(403).json({ success: false, message: "Origin not allowed." });
